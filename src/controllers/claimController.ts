@@ -1,20 +1,28 @@
-import type { Response } from 'express';
-import { config } from '../config/index.js';
-import { MESSAGES } from '../constants/messages.js';
-import type { TenantRequest } from '../middleware/tenant.js';
-import { extractClaimRows } from '../normalizers/claimNormalizer.js';
-import { processClaimsPayload } from '../services/claimProcessService.js';
-import { enqueueClaimJob } from '../services/claimJobService.js';
-import { confirmMappings } from '../services/claimMappingService.js';
-import { listClaims, listDraftClaims } from '../models/claimModel.js';
-import { getClaimJob } from '../models/jobModel.js';
-import { parsePage, parseRecords, paginationOffset } from '../utils/pagination.js';
+import type { Response } from "express";
+import { config } from "../config/index.js";
+import { MESSAGES } from "../constants/messages.js";
+import type { TenantRequest } from "../middleware/tenant.js";
+import { extractClaimRows } from "../normalizers/claimNormalizer.js";
+import { processClaimsPayload } from "../services/claimProcessService.js";
+import { enqueueClaimJob } from "../services/claimJobService.js";
+import { confirmMappings } from "../services/claimMappingService.js";
+import { listClaims, listDraftClaims } from "../models/claimModel.js";
+import { getClaimJob } from "../models/jobModel.js";
+import {
+  parsePage,
+  parseRecords,
+  paginationOffset,
+} from "../utils/pagination.js";
 
-export async function recentClaimsController(req: TenantRequest, res: Response): Promise<void> {
+export async function recentClaimsController(
+  req: TenantRequest,
+  res: Response,
+): Promise<void> {
   const tenantId = req.tenantId as string;
   const { rows } = extractClaimRows(req.body);
 
-  if (rows.length > config.claimSyncThreshold) {
+  // async handling of large data
+  if (rows.length > +config.claimSyncThreshold) {
     const jobId = await enqueueClaimJob(tenantId, req.body, rows.length);
     res.status(202).json({
       message: MESSAGES.CLAIMS_SYNC_SOON,
@@ -23,6 +31,7 @@ export async function recentClaimsController(req: TenantRequest, res: Response):
     return;
   }
 
+  // sync handling of claims
   const result = await processClaimsPayload(tenantId, req.body);
   res.status(200).json({
     message: MESSAGES.CLAIMS_PROCESSED,
@@ -32,7 +41,10 @@ export async function recentClaimsController(req: TenantRequest, res: Response):
   });
 }
 
-export async function claimJobController(req: TenantRequest, res: Response): Promise<void> {
+export async function claimJobController(
+  req: TenantRequest,
+  res: Response,
+): Promise<void> {
   const job = await getClaimJob(String(req.params.jobId));
   if (!job || job.tenant_id !== req.tenantId) {
     res.status(404).json({ error: MESSAGES.CLAIM_JOB_NOT_FOUND });
@@ -41,7 +53,10 @@ export async function claimJobController(req: TenantRequest, res: Response): Pro
   res.status(200).json({ data: job });
 }
 
-export async function listClaimsController(req: TenantRequest, res: Response): Promise<void> {
+export async function listClaimsController(
+  req: TenantRequest,
+  res: Response,
+): Promise<void> {
   const data = await listClaims(req.tenantId as string);
   res.status(200).json({
     message: MESSAGES.CLAIMS_LISTED,
@@ -49,10 +64,17 @@ export async function listClaimsController(req: TenantRequest, res: Response): P
   });
 }
 
-export async function draftClaimsController(req: TenantRequest, res: Response): Promise<void> {
-  const page = parsePage(req.query.page);
-  const records = parseRecords(req.query.records);
-  const result = await listDraftClaims(req.tenantId as string, records, paginationOffset(page, records));
+export async function draftClaimsController(
+  req: TenantRequest,
+  res: Response,
+): Promise<void> {
+  const page = parsePage(req.query.page) || 1;
+  const records = parseRecords(req.query.records) || 10;
+  const result = await listDraftClaims(
+    req.tenantId as string,
+    records,
+    paginationOffset(page, records),
+  );
   res.status(200).json({
     message: MESSAGES.DRAFT_CLAIMS_LISTED,
     page,
@@ -62,8 +84,11 @@ export async function draftClaimsController(req: TenantRequest, res: Response): 
   });
 }
 
-export async function confirmMappingsController(req: TenantRequest, res: Response): Promise<void> {
-  const tenantId = typeof req.body?.tenant_id === 'string' ? req.body.tenant_id.trim() : '';
+export async function confirmMappingsController(
+  req: TenantRequest,
+  res: Response,
+): Promise<void> {
+  const tenantId = req.body.tenant_id.trim() || "";
   if (!tenantId) {
     res.status(400).json({ error: MESSAGES.TENANT_REQUIRED });
     return;

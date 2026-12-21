@@ -49,6 +49,7 @@ export interface NormalizedClaim {
 export interface MemberRecord {
   tenant_id: string;
   member_key: string;
+  version: number;
   name: string | null;
   first_name: string | null;
   last_name: string | null;
@@ -87,4 +88,12 @@ export interface ClaimRecord {
 export interface TenantConfig {
   gaps: string[];
   sources: Record<string, { shared_member_namespace?: boolean }>;
+  total_members: number;
+  draft_claims: number;
+}
+
+export interface MemberVersionResult {
+  member_key: string;
+  version: number;
+  mismatched_keys: string[];
 }
