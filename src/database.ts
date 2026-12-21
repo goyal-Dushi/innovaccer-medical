@@ -1,4 +1,6 @@
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
+
+types.setTypeParser(1082, (value) => value);
 
 const defaultConfig = {
   host: 'localhost',
