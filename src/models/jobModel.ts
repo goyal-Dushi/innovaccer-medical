@@ -1,7 +1,11 @@
-import { randomUUID } from 'node:crypto';
-import { pool } from '../database.js';
+import { randomUUID } from "node:crypto";
+import { pool } from "../database.js";
 
-export async function createClaimJob(tenantId: string, total: number): Promise<string> {
+// maintain record of async handled claims (batch record count)
+export async function createClaimJob(
+  tenantId: string,
+  total: number,
+): Promise<string> {
   const id = randomUUID();
   await pool.query(
     `INSERT INTO claim_jobs (id, tenant_id, status, total, processed)
@@ -26,6 +30,8 @@ export async function updateClaimJob(
 }
 
 export async function getClaimJob(id: string) {
-  const result = await pool.query('SELECT * FROM claim_jobs WHERE id = $1', [id]);
+  const result = await pool.query("SELECT * FROM claim_jobs WHERE id = $1", [
+    id,
+  ]);
   return result.rowCount ? result.rows[0] : null;
 }
