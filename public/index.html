@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Member claims grid</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="bg-slate-50 text-slate-900">
+    <main class="mx-auto max-w-[1600px] p-6">
+      <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 class="text-2xl font-semibold">Hospital member claims</h1>
+          <p class="text-sm text-slate-600">Tenant HOSPITAL_A · member records with linked claims</p>
+        </div>
+        <div class="flex gap-3 text-sm">
+          <a class="text-blue-700 underline" href="/v1/outreach?gap=CBP&tenant_id=HOSPITAL_A">Outreach CBP</a>
+          <a class="text-blue-700 underline" href="/v1/outreach?gap=COL-E&tenant_id=HOSPITAL_A">Outreach COL-E</a>
+        </div>
+      </div>
+      <div id="status" class="mb-4 text-sm text-slate-600">Loading members…</div>
+      <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
+        <table class="w-full min-w-[1100px] text-left text-sm">
+          <thead class="bg-slate-100 text-xs uppercase tracking-wide text-slate-600">
+            <tr>
+              <th class="whitespace-nowrap px-3 py-2">Member</th>
+              <th class="whitespace-nowrap px-3 py-2">Name</th>
+              <th class="whitespace-nowrap px-3 py-2">Language</th>
+              <th class="whitespace-nowrap px-3 py-2">Risk</th>
+              <th class="whitespace-nowrap px-3 py-2">Enrollment</th>
+              <th class="whitespace-nowrap px-3 py-2">Status</th>
+              <th class="whitespace-nowrap px-3 py-2">Gaps</th>
+              <th class="px-3 py-2">Claims</th>
+            </tr>
+          </thead>
+          <tbody id="grid"></tbody>
+        </table>
+      </div>
+    </main>
+    <script>
+      const grid = document.getElementById('grid');
+      const status = document.getElementById('status');
+
+      function gapText(gaps) {
+        return Object.entries(gaps || {})
+          .map(([code, value]) => code + ':' + (value ?? 'null'))
+          .join(', ');
+      }
+
+      function claimText(claims) {
+        if (!claims || claims.length === 0) return '—';
+        return claims
+          .map((claim) => `${claim.code} · ${claim.source_id} · ${claim.note || 'n/a'} · ${claim.status}/${claim.processing_status}`)
+          .join('<br />');
+      }
+
+      async function load() {
+        const membersRes = await fetch('/v1/members?page=1&records=50');
+        const members = await membersRes.json();
+
+        grid.innerHTML = (members.data || [])
+          .map((member) => {
+            return `<tr class="border-t border-slate-100 align-top">
+              <td class="whitespace-nowrap px-3 py-2 font-mono text-xs">${member.member_key}</td>
+              <td class="whitespace-nowrap px-3 py-2">${member.name || ''}</td>
+              <td class="px-3 py-2">${member.preferred_language || ''}</td>
+              <td class="px-3 py-2">${member.risk_level || ''}</td>
+              <td class="px-3 py-2">${member.enrollment_status || ''}</td>
+              <td class="px-3 py-2">${member.status || ''}</td>
+              <td class="whitespace-nowrap px-3 py-2">${gapText(member.gaps)}</td>
+              <td class="px-3 py-2">${claimText(member.claims)}</td>
+            </tr>`;
+          })
+          .join('');
+        status.textContent = `Showing ${members.data?.length || 0} of ${members.total || 0} members`;
+      }
+
+      load().catch(() => {
+        status.textContent = 'Unable to load member grid';
+      });
+    </script>
+  </body>
+</html>

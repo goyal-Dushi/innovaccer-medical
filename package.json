@@ -5,10 +5,10 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --minify --outfile=dist/index.js --packages=external && esbuild src/workers/claims.worker.ts --bundle --platform=node --target=node20 --format=cjs --minify --outfile=dist/workers/claims.worker.js --packages=external && node scripts/copy-assets.mjs",
+    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --minify --outfile=dist/index.js --packages=external && esbuild src/workers/claims.worker.ts --bundle --platform=node --target=node20 --format=cjs --minify --outfile=dist/workers/claims.worker.js --packages=external && esbuild src/workers/members.worker.ts --bundle --platform=node --target=node20 --format=cjs --minify --outfile=dist/workers/members.worker.js --packages=external && node scripts/copy-assets.mjs",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/backend.test.ts"
+    "test": "tsx --test --test-concurrency=1 tests/*.test.ts"
   },
   "keywords": [],
   "type": "commonjs",
