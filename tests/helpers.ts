@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createApp } from '../src/index.js';
 import { config } from '../src/config/index.js';
-import { connectDatabase, pool } from '../src/database.js';
+import { connectDatabase, migrationPool, pool } from '../src/database.js';
 import { runMigrations } from '../src/db/migrate.js';
 
 export const membersPage = JSON.parse(fs.readFileSync(path.join('data-src', 'members_page.json'), 'utf8'));
@@ -66,4 +66,7 @@ export async function stopTestServer(): Promise<void> {
     server = undefined;
   }
   await pool.end();
+  if (migrationPool !== pool) {
+    await migrationPool.end();
+  }
 }

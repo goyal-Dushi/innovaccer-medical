@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { pool } from '../database.js';
+import { migrationPool } from '../database.js';
 import { MESSAGES } from '../constants/messages.js';
 
 function migrationsDir(): string {
@@ -21,7 +21,7 @@ function migrationsDir(): string {
 }
 
 export async function runMigrations(): Promise<void> {
-  const client = await pool.connect();
+  const client = await migrationPool.connect();
   try {
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
