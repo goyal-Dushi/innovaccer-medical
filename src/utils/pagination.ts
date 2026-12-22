@@ -16,6 +16,14 @@ export function parseRecords(value: unknown): number {
   return config.defaultPageSize;
 }
 
+export function parseMemberRecords(value: unknown): number {
+  const records = Number(value);
+  if (config.allowedPageSizes.includes(records as 10 | 20 | 50)) {
+    return records;
+  }
+  return 10;
+}
+
 export function paginationOffset(page: number, records: number): number {
   return (page - 1) * records;
 }
