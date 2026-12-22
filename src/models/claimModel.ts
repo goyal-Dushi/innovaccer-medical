@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { pool } from '../database.js';
+import { getTenantConfig } from './tenantConfigModel.js';
 import type { ClaimProcessingStatus, ClaimRecord, ClaimStatus } from '../types.js';
 
 function mapClaim(row: Record<string, unknown>): ClaimRecord {
@@ -77,10 +78,14 @@ export async function insertClaim(
 }
 
 export async function getClaimById(
+  tenantId: string,
   claimId: string,
   client: PoolClient | typeof pool = pool,
 ): Promise<ClaimRecord | null> {
-  const result = await client.query('SELECT * FROM claims WHERE id = $1', [claimId]);
+  const result = await client.query(
+    'SELECT * FROM claims WHERE tenant_id = $1 AND id = $2',
+    [tenantId, claimId],
+  );
   return result.rowCount ? mapClaim(result.rows[0]) : null;
 }
 
@@ -113,10 +118,7 @@ export async function listDraftClaims(
   limit: number,
   offset: number,
 ): Promise<{ rows: ClaimRecord[]; total: number }> {
-  const totalResult = await pool.query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM claims WHERE tenant_id = $1 AND status = 'draft'`,
-    [tenantId],
-  );
+  const config = await getTenantConfig(tenantId);
   const result = await pool.query(
     `SELECT * FROM claims
      WHERE tenant_id = $1 AND status = 'draft'
@@ -126,11 +128,12 @@ export async function listDraftClaims(
   );
   return {
     rows: result.rows.map(mapClaim),
-    total: Number(totalResult.rows[0]?.count ?? 0),
+    total: config.draft_claims,
   };
 }
 
 export async function updateClaimLink(
+  tenantId: string,
   claimId: string,
   goldenMemberId: string,
   linkedBy: string,
@@ -139,14 +142,14 @@ export async function updateClaimLink(
   const result = await client.query(
     `UPDATE claims
      SET status = 'linked',
-         golden_member_id = $2,
+         golden_member_id = $3,
          linked_at = COALESCE(linked_at, now()),
-         linked_by = $3,
+         linked_by = $4,
          link_verified = true,
          updated_at = now()
-     WHERE id = $1
+     WHERE tenant_id = $1 AND id = $2
      RETURNING *`,
-    [claimId, goldenMemberId, linkedBy],
+    [tenantId, claimId, goldenMemberId, linkedBy],
   );
   return mapClaim(result.rows[0]);
 }

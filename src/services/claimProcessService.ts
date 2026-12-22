@@ -1,8 +1,8 @@
-import { config } from '../config/index.js';
-import { ingestClaims } from './claimIngestService.js';
-import { linkClaimToGoldenMember, verifyClaimIdentity } from './claimIdentityService.js';
-import { applyClaim } from './claimApplicationService.js';
-import type { ClaimRecord, RowError } from '../types.js';
+import { config } from "../config/index.js";
+import { ingestClaims } from "./claimIngestService.js";
+import { verifyClaimIdentity } from "./claimIdentityService.js";
+import { linkAndApplyClaim } from "./claimMappingService.js";
+import type { ClaimRecord, RowError } from "../types.js";
 
 export async function processIngestedClaims(
   tenantId: string,
@@ -11,7 +11,7 @@ export async function processIngestedClaims(
   const processed: ClaimRecord[] = [];
 
   for (const claim of claims) {
-    if (config.claimLinkingMode !== 'auto') {
+    if (config.claimLinkingMode !== "auto") {
       processed.push(claim);
       continue;
     }
@@ -22,13 +22,18 @@ export async function processIngestedClaims(
       continue;
     }
 
-    const linked = await linkClaimToGoldenMember(tenantId, claim.id, identity.goldenMemberId, 'auto');
+    const linked = await linkAndApplyClaim(
+      tenantId,
+      claim.id,
+      identity.goldenMemberId,
+      "auto",
+    );
     if (!linked.ok) {
       processed.push(claim);
       continue;
     }
 
-    processed.push(await applyClaim(linked.claim));
+    processed.push(linked.claim);
   }
 
   return processed;

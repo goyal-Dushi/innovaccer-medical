@@ -88,7 +88,7 @@ export async function confirmMappingsController(
   req: TenantRequest,
   res: Response,
 ): Promise<void> {
-  const tenantId = req.body.tenant_id.trim() || "";
+  const tenantId = req.body?.tenant_id?.trim() || "";
   if (!tenantId) {
     res.status(400).json({ error: MESSAGES.TENANT_REQUIRED });
     return;
