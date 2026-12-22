@@ -26,6 +26,35 @@ Boot connects to Postgres, runs migrations, then serves APIs. Grid: `http://loca
 
 Optional env: `CLAIM_LINKING_MODE` (`manual` default), `CLAIM_SYNC_THRESHOLD`, `MEMBER_SYNC_THRESHOLD`, `SYNTHETIC_ADMIN_TESTING`.
 
+## API
+
+Base URL: `http://localhost:3000`. Business routes live under `/v1`. Tenant comes from `X-Tenant-Id`, body/query `tenant_id`, else `HOSPITAL_A`. JSON body limit is 10 MB.
+
+`GET /health` — no payload. Response: `{ "status": "ok" }`.
+
+### Members
+
+- `POST /v1/bulk/members/import` — payload: `{ snapshot_date, data: [...] }` or `{ data: [...] }`. `<=100` rows: `200` `{ message, imported, errors, gaps, versions }`. `>100`: `202` `{ message, job_id }`.
+- `GET /v1/members/jobs/:jobId` — no payload. Response: `{ message, data }` with job `status`, `total`, `processed`, `result`.
+- `GET /v1/members?page=1&records=10|20|50` — no payload. Default `records` is `10`. Response: `{ message, page, records, total, data }` with version-1 members and claims.
+- `GET /v1/members/pending` — no payload. Response: `{ message, data }`.
+- `POST /v1/members/merge` — payload: member fields plus `member_key`. Response: `{ message, member_key, version: 1 }`.
+- `POST /v1/sync/members/:page` — payload: `{ url, token, headers? }`. Fetches that provider page, then calls the local import route. Response: `{ message, page, job_id?, result }`.
+- `GET /v1/outreach?gap=CBP|COL-E&tenant_id=&page=1&records=50` — no payload. `tenant_id` is required unless `SYNTHETIC_ADMIN_TESTING=true`. Response: `{ message, gap, page, records, total, data }`.
+
+### Claims
+
+- `POST /v1/claims/recent` — payload: `{ data: [...] }` and optional `source_id`. `<=100`: `200` `{ message, processed, errors, data }`. `>100`: `202` `{ message, job_id }`.
+- `GET /v1/claims/jobs/:jobId` — no payload. Response: `{ data }` job status.
+- `GET /v1/claims` — no payload. Response: `{ message, data }`.
+- `GET /v1/claims/drafts?page=1&records=10|20|50` — no payload. Default `records` is `50`. Response: `{ message, page, records, total, data }`.
+- `POST /v1/claims/confirm-mappings` — payload: `{ tenant_id, mappings: [{ claim_id, golden_member_id }] }`. Response: `{ message, results }`.
+- `POST /v1/sync/claims` — payload: `{ url, token, headers? }`. Fetches the provider, then calls the local ingest route. Response: `{ message, job_id?, result }`.
+
+### Tenant
+
+- `GET /v1/tenant/config` — no payload. Response: `{ message, tenant_id, config }` with `gaps`, `sources`, `total_members`, `draft_claims`.
+
 ## Architecture
 
 Current scale work: imports or claim batches above the sync threshold (`100` by default) return `202` and a `job_id`. A worker thread records progress in `member_jobs` or `claim_jobs`, and the caller polls the job route. Member and draft lists page at 10/20/50 and read totals from `tenant_config`. Tenant-scoped indexes cover member lookup, pending status, drafts, and open-gap counts.
