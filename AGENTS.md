@@ -11,6 +11,14 @@ Multi-tenant Express + TypeScript + PostgreSQL backend for hospital member and c
 
 Boot order: connect to Postgres, run migrations, then serve APIs.
 
+## Database
+
+[`src/database.ts`](src/database.ts) loads `.env` unless `NODE_TEST_CONTEXT` is set. Tests skip `.env` so they stay on local Postgres.
+
+- Development (`NODE_ENV=development`) and tests use local Postgres on port `5432` via `PGHOST`, `PGUSER`, `PGPASSWORD`, and `PGDATABASE` (defaults: `localhost` / `postgres`).
+- Any other `NODE_ENV` requires `DATABASE_URL`. Neon URLs (`*.neon.tech` or `sslmode=require`) enable SSL.
+- Outside development, migrations use `migrationPool` on `DATABASE_URL_UNPOOLED` when that URL differs from `DATABASE_URL`. Models and workers keep using `pool`.
+
 ## Layout
 
 - `src/routes/v1` — HTTP routes
@@ -24,6 +32,7 @@ Boot order: connect to Postgres, run migrations, then serve APIs.
 ## Rules
 
 - Default tenant is `HOSPITAL_A`. Default `CLAIM_LINKING_MODE` is `manual`.
+- Keep `npm test` on local Postgres. Do not point the suite at Neon.
 - `CLAIM_SYNC_THRESHOLD` and `MEMBER_SYNC_THRESHOLD` default to `100`. Imports above the member threshold run in a worker; poll `GET /v1/members/jobs/:jobId`.
 - Import mismatches create a new member version. `getMember` and claim linking use version `1`.
 - `POST /v1/members/merge` writes the submitted fields onto version `1` and deletes later versions for that member.
