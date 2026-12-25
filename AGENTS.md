@@ -27,6 +27,7 @@ Boot order: connect to Postgres, run migrations, then serve APIs.
 - `src/models` — Postgres access
 - `src/normalizers` — inbound JSON shaping
 - `src/db/migrations` — schema
+- `src/queue/amqp.ts` — AMQP connect, publish, consume, ack
 - `public/` — member claims grid
 
 ## Rules
@@ -40,4 +41,7 @@ Boot order: connect to Postgres, run migrations, then serve APIs.
 - Unlinked claims stay in `claims` as drafts.
 - Only the latest `closes_gap` claim on a supported gap closes that gap.
 - Audit only the claim that closed a member gap.
+- Third-party sync stores fetched JSON in S3 under `{tenant}/{members|claims}/{chunk}/{fetch_id}.json` and enqueues the object key. After a successful import, delete the S3 object and ack the queue message.
+- Ingest consumer posts use `BASE_URL` when set. Development uses `http://localhost:<PORT>`. Any other `NODE_ENV` uses `https://innovaccer-medical.onrender.com`.
+- Keep `npm test` on local RabbitMQ at `localhost:5672` with queue `inno-queue-test`. Do not point tests at CloudAMQP.
 - Do not change the supplied `data-src` JSON structures.
