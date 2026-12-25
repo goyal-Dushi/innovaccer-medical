@@ -37,6 +37,13 @@ export async function importMembersController(
 
   if (rows.length > +config.memberSyncThreshold) {
     const jobId = await enqueueMemberJob(tenantId, req.body, rows.length);
+    if (req.body?.fromQueue === true) {
+      res.status(200).json({
+        message: MESSAGES.MEMBERS_IMPORTED,
+        job_id: jobId,
+      });
+      return;
+    }
     res.status(202).json({
       message: MESSAGES.MEMBERS_IMPORT_SOON,
       job_id: jobId,

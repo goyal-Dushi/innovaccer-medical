@@ -1,13 +1,28 @@
+import { randomUUID } from "node:crypto";
 import type { Response } from "express";
 import { MESSAGES } from "../constants/messages.js";
 import type { TenantRequest } from "../middleware/tenant.js";
+import { publishIngestMessage } from "../queue/amqp.js";
 import {
   ExternalApiError,
   fetchThirdPartyJson,
   withMemberPage,
   type ThirdPartyRequest,
 } from "../services/externalApiService.js";
-import { localBaseUrl, postLocalJson } from "../services/localIngestClient.js";
+import {
+  ingestBucketName,
+  ingestObjectKey,
+  putJson,
+  type IngestKind,
+} from "../services/s3IngestStore.js";
+
+function parsePage(body: unknown): number {
+  if (!body || typeof body !== "object") {
+    return 1;
+  }
+  const page = Number((body as { page?: unknown }).page);
+  return Number.isInteger(page) && page > 0 ? page : 1;
+}
 
 function parseSyncRequest(body: unknown): ThirdPartyRequest | null {
   if (!body || typeof body !== "object") {
@@ -57,6 +72,26 @@ function sendSyncError(res: Response, error: unknown): void {
   throw error;
 }
 
+async function enqueueFetchedPayload(
+  tenantId: string,
+  kind: IngestKind,
+  chunkIndex: number,
+  payload: unknown,
+): Promise<{ fetch_id: string; key: string; bucket: string }> {
+  const fetchId = randomUUID();
+  const bucket = ingestBucketName();
+  const key = ingestObjectKey(tenantId, kind, chunkIndex, fetchId);
+  await putJson(bucket, key, payload);
+  await publishIngestMessage({
+    tenant_id: tenantId,
+    kind,
+    chunk_index: chunkIndex,
+    bucket,
+    key,
+  });
+  return { fetch_id: fetchId, key, bucket };
+}
+
 export async function syncMembersController(
   req: TenantRequest,
   res: Response,
@@ -67,35 +102,32 @@ export async function syncMembersController(
     return;
   }
 
-  const page = Number(req.params.page) || 1;
+  const page = parsePage(req.body);
   if (!Number.isInteger(page) || page < 1) {
     res.status(400).json({ error: MESSAGES.INVALID_PAYLOAD });
     return;
   }
 
   try {
+    const url = withMemberPage(input.url, page);
     const payload = await fetchThirdPartyJson({
       ...input,
-      url: withMemberPage(input.url, page),
+      url,
     });
-
-    // make call to local server endpoint
-    const result = await postLocalJson(
-      localBaseUrl(req),
-      "/v1/bulk/members/import",
+    const queued = await enqueueFetchedPayload(
       req.tenantId as string,
-      payload,
+      "members", // bucket category
+      page, // chunk index
+      payload, // payload to be stored in the s3 bucket
     );
-    const jobId =
-      result.body && typeof result.body === "object"
-        ? (result.body as { job_id?: unknown }).job_id
-        : undefined;
 
-    res.status(result.status).json({
+    res.status(202).json({
       message: MESSAGES.MEMBERS_FETCHED,
       page,
-      job_id: typeof jobId === "string" ? jobId : undefined,
-      result: result.body,
+      kind: "members",
+      chunk_index: page,
+      fetch_id: queued.fetch_id,
+      key: queued.key,
     });
   } catch (error) {
     sendSyncError(res, error);
@@ -112,23 +144,31 @@ export async function syncClaimsController(
     return;
   }
 
+  const page = parsePage(req.body);
+  if (!Number.isInteger(page) || page < 1) {
+    res.status(400).json({ error: MESSAGES.INVALID_PAYLOAD });
+    return;
+  }
+
   try {
-    const payload = await fetchThirdPartyJson(input);
-    const result = await postLocalJson(
-      localBaseUrl(req),
-      "/v1/claims/recent",
+    const url = input.url;
+    const payload = await fetchThirdPartyJson({
+      ...input,
+      url,
+    });
+    const queued = await enqueueFetchedPayload(
       req.tenantId as string,
+      "claims",
+      page,
       payload,
     );
-    const jobId =
-      result.body && typeof result.body === "object"
-        ? (result.body as { job_id?: unknown }).job_id
-        : undefined;
 
-    res.status(result.status).json({
+    res.status(202).json({
       message: MESSAGES.CLAIMS_FETCHED,
-      job_id: typeof jobId === "string" ? jobId : undefined,
-      result: result.body,
+      kind: "claims",
+      chunk_index: page,
+      fetch_id: queued.fetch_id,
+      key: queued.key,
     });
   } catch (error) {
     sendSyncError(res, error);

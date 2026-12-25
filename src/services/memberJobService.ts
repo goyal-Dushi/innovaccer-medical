@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { createMemberJob } from '../models/memberJobModel.js';
+import { waitForWorker } from '../utils/waitForWorker.js';
 
 function workerPath(): string {
   const candidates = [
@@ -28,6 +29,16 @@ export async function enqueueMemberJob(
     workerData: { jobId, tenantId, body },
     execArgv: file.endsWith('.ts') ? ['--import', 'tsx'] : undefined,
   });
+
+  if (
+    body &&
+    typeof body === 'object' &&
+    (body as { fromQueue?: unknown }).fromQueue === true
+  ) {
+    await waitForWorker(worker, 'members');
+    return jobId;
+  }
+
   worker.on('error', () => {
     // Job status is persisted by the worker when possible.
   });

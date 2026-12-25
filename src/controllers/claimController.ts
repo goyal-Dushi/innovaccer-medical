@@ -24,6 +24,13 @@ export async function recentClaimsController(
   // async handling of large data
   if (rows.length > +config.claimSyncThreshold) {
     const jobId = await enqueueClaimJob(tenantId, req.body, rows.length);
+    if (req.body?.fromQueue === true) {
+      res.status(200).json({
+        message: MESSAGES.CLAIMS_PROCESSED,
+        job_id: jobId,
+      });
+      return;
+    }
     res.status(202).json({
       message: MESSAGES.CLAIMS_SYNC_SOON,
       job_id: jobId,

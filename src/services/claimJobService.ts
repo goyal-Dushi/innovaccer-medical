@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { createClaimJob } from "../models/jobModel.js";
+import { waitForWorker } from "../utils/waitForWorker.js";
 
 function workerPath(): string {
   const candidates = [
@@ -19,7 +20,7 @@ function workerPath(): string {
 
 export async function enqueueClaimJob(
   tenantId: string,
-  body: unknown,
+  body: any,
   total: number,
 ): Promise<string> {
   const jobId = await createClaimJob(tenantId, total);
@@ -28,6 +29,12 @@ export async function enqueueClaimJob(
     workerData: { jobId, tenantId, body },
     execArgv: file.endsWith(".ts") ? ["--import", "tsx"] : undefined,
   });
+
+  if (body?.fromQueue === true) {
+    await waitForWorker(worker, "claims");
+    return jobId;
+  }
+
   worker.on("error", () => {
     // Job status is persisted by the worker when possible.
   });
