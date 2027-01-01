@@ -91,5 +91,6 @@ export function normalizeMemberV2(
     last_contact_outcome: asString(lastContact?.outcome),
     outreach_opt_out: normalizeV2OptOut(consent?.outreach_status),
     enrollment_status: asString(enrollment?.status),
+    record_updated_at: toUtcTimestamp(record.record_updated_at),
   };
 }

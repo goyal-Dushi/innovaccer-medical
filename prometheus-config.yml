@@ -1,0 +1,9 @@
+global: # Global settings that apply to all scrape jobs
+  scrape_interval: 15s # How often Prometheus scrapes targets (default: 1m)
+  evaluation_interval: 15s # How often Prometheus evaluates alerting rules
+  scrape_timeout: 10s # Max time allowed for each scrape request
+
+scrape_configs: # List of all metric sources Prometheus should scrape
+  - job_name: "innovaccer-medical-api" # Name of the job scraping Prometheus itself
+    static_configs: # Static list of targets (no service discovery)
+      - targets: ["172.29.96.1:3000"] # my node app running on host machine

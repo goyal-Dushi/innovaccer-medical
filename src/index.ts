@@ -11,15 +11,32 @@ import {
   startIngestConsumer,
 } from "./services/ingestConsumer.js";
 import { s3Configured } from "./services/s3IngestStore.js";
+import { pool } from "./database.js";
+import prometheus from "@prometheus-io/client";
 
 export function createApp() {
   const app = express();
+  // start collecting default metrics
+  prometheus.collectDefaultMetrics({
+    register: prometheus.register,
+  });
+
   app.use(express.json({ limit: "10mb" }));
   app.use(express.static(path.join(process.cwd(), "public")));
   app.use(express.static(path.join(__dirname, "public")));
 
   app.get("/health", (_req, res) => {
     res.status(200).json({ status: MESSAGES.HEALTH_OK });
+  });
+
+  app.get("/metrics", async (_req, res) => {
+    try {
+      res.setHeader("Content-Type", prometheus.register.contentType);
+      const metrics = await prometheus.register.metrics();
+      res.send(metrics);
+    } catch (error) {
+      console.error("Error in prometheus metric collection: ", error);
+    }
   });
 
   app.use("/v1", v1Router);
@@ -63,12 +80,20 @@ if (require.main === module) {
     }
 
     const app = createApp();
-    const server = app.listen(config.port, () => {
+    const server = app.listen(config.port, "0.0.0.0", () => {
       console.log(`${MESSAGES.SERVER_LISTENING} ${config.port}`);
       void startIngestPipeline().catch((error) => {
         console.error(error);
       });
     });
+
+    setInterval(() => {
+      console.log("PostgreSQL Pool:", {
+        total: pool.totalCount,
+        idle: pool.idleCount,
+        waiting: pool.waitingCount,
+      });
+    }, 8000);
 
     const shutdown = () => {
       server.close(() => {

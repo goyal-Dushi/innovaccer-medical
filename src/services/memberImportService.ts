@@ -7,21 +7,23 @@ import {
 import {
   computeMemberStatus,
   deleteOtherMemberVersions,
-  getLatestMember,
   getMember,
-  insertMember,
+  getMembersByKeys,
+  insertMembers,
   updateMember,
-  updateMemberStatus,
+  updateMembersStatus,
 } from "../models/memberModel.js";
 import {
   gapsFromEvidence,
-  getGapEvidence,
   listEvidenceForMember,
+  listEvidenceForMembers,
   upsertGapEvidence,
+  upsertGapEvidenceBatch,
+  type GapEvidence,
 } from "../models/gapEvidenceModel.js";
 import {
+  applyImportTenantConfig,
   ensureTenantConfig,
-  incrementTotalMembers,
   updateTenantGaps,
 } from "../models/tenantConfigModel.js";
 import {
@@ -113,6 +115,44 @@ function mismatchedKeys(
   );
 }
 
+function incomingMemberDate(
+  normalized: NormalizedMember,
+  snapshotDate: string,
+): string | null {
+  if (normalized.record_updated_at) {
+    return toUtcDateOnly(normalized.record_updated_at);
+  }
+  return snapshotDate;
+}
+
+function isNewerThanStoredSnapshot(
+  incomingDate: string | null,
+  storedDate: string | null,
+): boolean {
+  if (!incomingDate) {
+    return false;
+  }
+  if (!storedDate) {
+    return true;
+  }
+  return compareDateOnly(incomingDate, storedDate) > 0;
+}
+
+function rememberLatestSnapshot(
+  latestSnapshotByKey: Map<string, string>,
+  memberKey: string,
+  snapshotDate: string | null,
+): void {
+  const incoming = snapshotDate ? toUtcDateOnly(snapshotDate) : null;
+  if (!incoming) {
+    return;
+  }
+  const stored = latestSnapshotByKey.get(memberKey);
+  if (!stored || compareDateOnly(incoming, stored) > 0) {
+    latestSnapshotByKey.set(memberKey, incoming);
+  }
+}
+
 function memberFromNormalized(
   tenantId: string,
   normalized: NormalizedMember,
@@ -142,23 +182,29 @@ function memberFromNormalized(
   };
 }
 
-async function applySnapshotGaps(
+function evidenceKey(memberKey: string, gapCode: string): string {
+  return `${memberKey}::${gapCode}`;
+}
+
+function computeSnapshotGaps(
   tenantId: string,
   memberKey: string,
   snapshotDate: string,
   incoming: NormalizedMember,
   tenantGaps: string[],
-): Promise<MemberGaps> {
-  const existingRows = await listEvidenceForMember(tenantId, memberKey);
+  existingRows: GapEvidence[],
+): { gaps: MemberGaps; evidenceRows: GapEvidence[] } {
   const gaps: MemberGaps = gapsFromEvidence(existingRows);
+  const evidenceByGap = new Map(existingRows.map((row) => [row.gap_code, row]));
   const catalog = new Set([
     ...tenantGaps,
     ...incoming.open_gaps,
     ...Object.keys(gaps),
   ]);
+  const evidenceRows: GapEvidence[] = [];
 
   for (const gapCode of catalog) {
-    const evidence = await getGapEvidence(tenantId, memberKey, gapCode);
+    const evidence = evidenceByGap.get(gapCode);
     const listedOpen = incoming.open_gaps.includes(gapCode);
     const current = gaps[gapCode] ?? evidence?.status ?? null;
 
@@ -193,7 +239,7 @@ async function applySnapshotGaps(
     }
 
     gaps[gapCode] = nextStatus;
-    await upsertGapEvidence({
+    evidenceRows.push({
       tenant_id: tenantId,
       member_key: memberKey,
       gap_code: gapCode,
@@ -205,7 +251,29 @@ async function applySnapshotGaps(
     });
   }
 
-  return gaps;
+  return { gaps, evidenceRows };
+}
+
+async function applySnapshotGaps(
+  tenantId: string,
+  memberKey: string,
+  snapshotDate: string,
+  incoming: NormalizedMember,
+  tenantGaps: string[],
+): Promise<MemberGaps> {
+  const existingRows = await listEvidenceForMember(tenantId, memberKey);
+  const computed = computeSnapshotGaps(
+    tenantId,
+    memberKey,
+    snapshotDate,
+    incoming,
+    tenantGaps,
+    existingRows,
+  );
+  for (const evidence of computed.evidenceRows) {
+    await upsertGapEvidence(evidence);
+  }
+  return computed.gaps;
 }
 
 export async function importMembers(
@@ -225,6 +293,7 @@ export async function importMembers(
   const seenGaps = new Set<string>(tenantConfig.gaps);
   const errors: RowError[] = [];
   const versions: MemberVersionResult[] = [];
+  const normalizedRows: NormalizedMember[] = [];
   let imported = 0;
 
   for (const [index, row] of rows.entries()) {
@@ -233,56 +302,146 @@ export async function importMembers(
       errors.push({ index, error: MESSAGES.INVALID_MEMBER_ROW });
       continue;
     }
-
     for (const gap of normalized.open_gaps) {
       seenGaps.add(gap);
     }
+    normalizedRows.push(normalized);
+  }
 
-    const latest = await getLatestMember(tenantId, normalized.member_key);
-    const markProgress = async () => {
-      if (onProgress) {
-        await onProgress(imported);
-      }
-    };
-    if (!latest) {
+  const memberKeys = [...new Set(normalizedRows.map((row) => row.member_key))];
+  const storedMembers = await getMembersByKeys(tenantId, memberKeys, {
+    version: "all",
+    attachEvidence: false,
+  });
+  const storedEvidence = await listEvidenceForMembers(tenantId, memberKeys);
+
+  const canonicalByKey = new Map<string, MemberRecord>();
+  const latestByKey = new Map<string, MemberRecord>();
+  const latestSnapshotByKey = new Map<string, string>();
+  for (const member of storedMembers) {
+    const canonical = canonicalByKey.get(member.member_key);
+    if (!canonical || member.version < canonical.version) {
+      canonicalByKey.set(member.member_key, member);
+    }
+    const latest = latestByKey.get(member.member_key);
+    if (!latest || member.version > latest.version) {
+      latestByKey.set(member.member_key, member);
+    }
+    rememberLatestSnapshot(
+      latestSnapshotByKey,
+      member.member_key,
+      member.snapshot_date,
+    );
+  }
+
+  const evidenceByMember = new Map<string, GapEvidence[]>();
+  for (const evidence of storedEvidence) {
+    const current = evidenceByMember.get(evidence.member_key) ?? [];
+    current.push(evidence);
+    evidenceByMember.set(evidence.member_key, current);
+  }
+  for (const [memberKey, member] of canonicalByKey) {
+    member.gaps = gapsFromEvidence(evidenceByMember.get(memberKey) ?? []);
+  }
+  for (const [memberKey, member] of latestByKey) {
+    member.gaps = gapsFromEvidence(evidenceByMember.get(memberKey) ?? []);
+  }
+
+  const membersToInsert: MemberRecord[] = [];
+  const statusUpdates = new Map<string, MemberRecord["status"]>();
+  const gapEvidenceUpserts = new Map<string, GapEvidence>();
+  let newMemberCount = 0;
+
+  const rememberEvidence = (rowsToStore: GapEvidence[]) => {
+    for (const evidence of rowsToStore) {
+      gapEvidenceUpserts.set(
+        evidenceKey(evidence.member_key, evidence.gap_code),
+        evidence,
+      );
+    }
+    if (rowsToStore.length === 0) {
+      return;
+    }
+    const memberKey = rowsToStore[0].member_key;
+    const current = evidenceByMember.get(memberKey) ?? [];
+    const next = new Map(current.map((row) => [row.gap_code, row]));
+    for (const evidence of rowsToStore) {
+      next.set(evidence.gap_code, evidence);
+    }
+    evidenceByMember.set(memberKey, [...next.values()]);
+  };
+
+  for (const normalized of normalizedRows) {
+    const canonical = canonicalByKey.get(normalized.member_key);
+    const latest = latestByKey.get(normalized.member_key);
+    const rowSnapshotDate =
+      incomingMemberDate(normalized, snapshotDate) ?? snapshotDate;
+
+    if (!canonical || !latest) {
       const created = memberFromNormalized(
         tenantId,
         normalized,
-        snapshotDate,
+        rowSnapshotDate,
         1,
       );
-      created.gaps = await applySnapshotGaps(
+      const computed = computeSnapshotGaps(
         tenantId,
         normalized.member_key,
-        snapshotDate,
+        rowSnapshotDate,
         normalized,
         tenantConfig.gaps,
+        evidenceByMember.get(normalized.member_key) ?? [],
       );
+      created.gaps = computed.gaps;
       created.status = computeMemberStatus(created.gaps);
-      await insertMember(created);
-      await incrementTotalMembers(tenantId);
+      membersToInsert.push(created);
+      rememberEvidence(computed.evidenceRows);
+      canonicalByKey.set(normalized.member_key, created);
+      latestByKey.set(normalized.member_key, created);
+      rememberLatestSnapshot(
+        latestSnapshotByKey,
+        normalized.member_key,
+        created.snapshot_date,
+      );
+      newMemberCount += 1;
       imported += 1;
       versions.push({
         member_key: normalized.member_key,
         version: 1,
         mismatched_keys: [],
       });
-      await markProgress();
+      continue;
+    }
+
+    const storedDate =
+      latestSnapshotByKey.get(normalized.member_key) ??
+      (canonical.snapshot_date ? toUtcDateOnly(canonical.snapshot_date) : null);
+    if (!isNewerThanStoredSnapshot(rowSnapshotDate, storedDate)) {
+      imported += 1;
+      versions.push({
+        member_key: normalized.member_key,
+        version: 1,
+        mismatched_keys: [],
+      });
       continue;
     }
 
     const mismatches = mismatchedKeys(
       comparableFromNormalized(normalized),
-      comparableFromStored(latest),
+      comparableFromStored(canonical),
     );
     if (mismatches.length === 0) {
+      rememberLatestSnapshot(
+        latestSnapshotByKey,
+        normalized.member_key,
+        rowSnapshotDate,
+      );
       imported += 1;
       versions.push({
         member_key: normalized.member_key,
-        version: latest.version,
+        version: 1,
         mismatched_keys: [],
       });
-      await markProgress();
       continue;
     }
 
@@ -290,38 +449,73 @@ export async function importMembers(
     const created = memberFromNormalized(
       tenantId,
       normalized,
-      snapshotDate,
+      rowSnapshotDate,
       nextVersion,
     );
-    created.gaps = await applySnapshotGaps(
+    const computed = computeSnapshotGaps(
       tenantId,
       normalized.member_key,
-      snapshotDate,
+      rowSnapshotDate,
       normalized,
       tenantConfig.gaps,
+      evidenceByMember.get(normalized.member_key) ?? [],
     );
+    created.gaps = computed.gaps;
     created.status = computeMemberStatus(created.gaps);
-    await insertMember(created);
-    await updateMemberStatus(tenantId, normalized.member_key, created.status);
+    membersToInsert.push(created);
+    rememberEvidence(computed.evidenceRows);
+    latestByKey.set(normalized.member_key, created);
+    rememberLatestSnapshot(
+      latestSnapshotByKey,
+      normalized.member_key,
+      created.snapshot_date,
+    );
+    statusUpdates.set(normalized.member_key, created.status);
     imported += 1;
     versions.push({
       member_key: normalized.member_key,
       version: nextVersion,
       mismatched_keys: mismatches,
     });
-    await markProgress();
   }
 
   const inMemoryGaps = [...seenGaps].sort();
   const newGaps = inMemoryGaps.filter(
     (gap) => !tenantConfig.gaps.includes(gap),
   );
-  if (newGaps.length > 0) {
-    await updateTenantGaps(
+  const nextTenantGaps =
+    newGaps.length > 0
+      ? [...new Set([...tenantConfig.gaps, ...inMemoryGaps])].sort()
+      : undefined;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await insertMembers(membersToInsert, client);
+    await updateMembersStatus(
       tenantId,
-      [...new Set([...tenantConfig.gaps, ...inMemoryGaps])].sort(),
+      [...statusUpdates.entries()].map(([member_key, status]) => ({
+        member_key,
+        status,
+      })),
+      client,
     );
+    await upsertGapEvidenceBatch([...gapEvidenceUpserts.values()], client);
+    await applyImportTenantConfig(
+      tenantId,
+      { newMemberCount, gaps: nextTenantGaps },
+      client,
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
   }
+
+  // if (onProgress) {
+  //   await onProgress(imported);
+  // }
 
   return {
     imported,

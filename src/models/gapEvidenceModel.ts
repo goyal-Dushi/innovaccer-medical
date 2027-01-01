@@ -117,6 +117,45 @@ export async function upsertGapEvidence(
   );
 }
 
+export async function upsertGapEvidenceBatch(
+  rows: GapEvidence[],
+  client: PoolClient | typeof pool = pool,
+): Promise<void> {
+  if (rows.length === 0) {
+    return;
+  }
+
+  const values: unknown[] = [];
+  const placeholders = rows.map((evidence, index) => {
+    const offset = index * 8;
+    values.push(
+      evidence.tenant_id,
+      evidence.member_key,
+      evidence.gap_code,
+      evidence.evidence_date,
+      evidence.evidence_source,
+      evidence.evidence_received_date,
+      evidence.claim_id,
+      evidence.status,
+    );
+    return `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${offset + 5},$${offset + 6},$${offset + 7},$${offset + 8})`;
+  });
+
+  await client.query(
+    `INSERT INTO member_gap_evidence (
+      tenant_id, member_key, gap_code, evidence_date, evidence_source, evidence_received_date, claim_id, status
+    ) VALUES ${placeholders.join(', ')}
+    ON CONFLICT (tenant_id, member_key, gap_code) DO UPDATE SET
+      evidence_date = EXCLUDED.evidence_date,
+      evidence_source = EXCLUDED.evidence_source,
+      evidence_received_date = EXCLUDED.evidence_received_date,
+      claim_id = EXCLUDED.claim_id,
+      status = EXCLUDED.status,
+      updated_at = now()`,
+    values,
+  );
+}
+
 export async function countOpenGaps(
   tenantId: string,
   gapCode: string,
