@@ -1,6 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { Pool, types, type PoolConfig } from 'pg';
+import fs from "node:fs";
+import path from "node:path";
+import { Pool, types, type PoolConfig } from "pg";
 
 types.setTypeParser(1082, (value) => value);
 
@@ -15,17 +15,17 @@ function stripQuotes(value: string): string {
 }
 
 function loadEnvFile(): void {
-  const filePath = path.join(process.cwd(), '.env');
+  const filePath = path.join(process.cwd(), ".env");
   if (!fs.existsSync(filePath)) {
     return;
   }
 
-  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+  for (const line of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
+    if (!trimmed || trimmed.startsWith("#")) {
       continue;
     }
-    const separator = trimmed.indexOf('=');
+    const separator = trimmed.indexOf("=");
     if (separator < 1) {
       continue;
     }
@@ -42,11 +42,11 @@ if (!process.env.NODE_TEST_CONTEXT) {
 }
 
 const defaultConfig = {
-  host: 'localhost',
+  host: "localhost",
   port: 5432,
-  user: 'postgres',
-  password: 'postgres',
-  database: 'postgres',
+  user: "postgres",
+  password: "postgres",
+  database: "postgres",
 };
 
 function isDevelopmentMode(): boolean {
@@ -56,7 +56,7 @@ function isDevelopmentMode(): boolean {
 
   const nodeEnv = process.env.NODE_ENV?.trim();
   if (nodeEnv) {
-    return nodeEnv === 'development';
+    return nodeEnv === "development";
   }
 
   return false;
@@ -65,7 +65,8 @@ function isDevelopmentMode(): boolean {
 function usesNeon(connectionString: string | undefined): boolean {
   return Boolean(
     connectionString &&
-      (connectionString.includes('neon.tech') || connectionString.includes('sslmode=require')),
+    (connectionString.includes("neon.tech") ||
+      connectionString.includes("sslmode=require")),
   );
 }
 
@@ -81,7 +82,9 @@ function localPoolConfig(): PoolConfig {
 
 function neonPoolConfig(connectionString: string | undefined): PoolConfig {
   if (!connectionString) {
-    throw new Error('DATABASE_URL is required when NODE_ENV is not development');
+    throw new Error(
+      "DATABASE_URL is required when NODE_ENV is not development",
+    );
   }
 
   return {
@@ -91,21 +94,32 @@ function neonPoolConfig(connectionString: string | undefined): PoolConfig {
 }
 
 function poolConfig(connectionString: string | undefined): PoolConfig {
-  return isDevelopmentMode() ? localPoolConfig() : neonPoolConfig(connectionString);
+  return isDevelopmentMode()
+    ? localPoolConfig()
+    : neonPoolConfig(connectionString);
 }
 
-export const pool = new Pool(poolConfig(process.env.DATABASE_URL));
+export const pool = new Pool({
+  ...poolConfig(process.env.DATABASE_URL),
+  application_name: "innovaccer-medical-api",
+  max: 50,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 15000,
+});
 
-const migrationUrl = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
+const migrationUrl =
+  process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 export const migrationPool =
-  !isDevelopmentMode() && migrationUrl && migrationUrl !== process.env.DATABASE_URL
+  !isDevelopmentMode() &&
+  migrationUrl &&
+  migrationUrl !== process.env.DATABASE_URL
     ? new Pool(neonPoolConfig(migrationUrl))
     : pool;
 
 export async function connectDatabase(): Promise<void> {
   const client = await pool.connect();
   try {
-    await client.query('SELECT 1');
+    await client.query("SELECT 1");
   } finally {
     client.release();
   }
