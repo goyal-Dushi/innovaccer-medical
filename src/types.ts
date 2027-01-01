@@ -35,6 +35,7 @@ export interface NormalizedMember {
   last_contact_outcome: string | null;
   outreach_opt_out: boolean | null;
   enrollment_status: string | null;
+  record_updated_at?: string | null;
 }
 
 export interface NormalizedClaim {

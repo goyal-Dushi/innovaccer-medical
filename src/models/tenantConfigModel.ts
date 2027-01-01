@@ -118,6 +118,32 @@ export async function updateTenantGaps(tenantId: string, gaps: string[]): Promis
   );
 }
 
+export async function applyImportTenantConfig(
+  tenantId: string,
+  input: { newMemberCount: number; gaps?: string[] },
+  client: PoolClient | typeof pool = pool,
+): Promise<void> {
+  if (input.newMemberCount === 0 && !input.gaps) {
+    return;
+  }
+
+  await client.query(
+    `UPDATE tenant_config
+     SET config = jsonb_set(
+           CASE
+             WHEN $3::jsonb IS NULL THEN config
+             ELSE jsonb_set(config, '{gaps}', $3::jsonb, true)
+           END,
+           '{total_members}',
+           to_jsonb(COALESCE((config->>'total_members')::int, 0) + $2::int),
+           true
+         ),
+         updated_at = now()
+     WHERE tenant_id = $1`,
+    [tenantId, input.newMemberCount, input.gaps ? JSON.stringify(input.gaps) : null],
+  );
+}
+
 export async function incrementTotalMembers(
   tenantId: string,
   client: PoolClient | typeof pool = pool,
